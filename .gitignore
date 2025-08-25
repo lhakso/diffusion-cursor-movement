@@ -1,0 +1,5 @@
+.DS_Store
+.ipynb_checkpoints/
+AGENTS.md
+__pycache__/
+ghost_hand_data_2025-07-19T23-11-12-568Z.json

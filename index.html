@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ghost Hand Data Collection MVP</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: white;
+            font-family: Arial, sans-serif;
+            height: 100vh;
+            width: 100vw;
+            overflow: hidden;
+            cursor: crosshair;
+            position: relative;
+        }
+
+        #targetButton {
+            position: absolute;
+            padding: 12px 24px;
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+            box-shadow: 0 2px 8px rgba(0, 123, 255, 0.3);
+            transition: transform 0.1s ease;
+            z-index: 10;
+        }
+
+        #targetButton:hover {
+            transform: scale(1.05);
+            background-color: #0056b3;
+        }
+
+        #targetButton:active {
+            transform: scale(0.95);
+        }
+
+        #controls {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            z-index: 100;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            backdrop-filter: blur(5px);
+        }
+
+        #downloadBtn {
+            padding: 8px 16px;
+            background-color: #28a745;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+
+        #downloadBtn:hover {
+            background-color: #218838;
+        }
+
+        #downloadBtn:disabled {
+            background-color: #6c757d;
+            cursor: not-allowed;
+        }
+
+        #stats {
+            font-size: 14px;
+            color: #333;
+            margin-bottom: 5px;
+        }
+
+        #trail {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        .trail-path {
+            fill: none;
+            stroke: rgba(0, 123, 255, 0.3);
+            stroke-width: 2;
+            stroke-linecap: round;
+        }
+
+        #instructions {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(255, 255, 255, 0.9);
+            padding: 10px 20px;
+            border-radius: 6px;
+            font-size: 14px;
+            color: #666;
+            backdrop-filter: blur(5px);
+        }
+    </style>
+</head>
+
+<body>
+    <div id="controls">
+        <div id="device-selection">
+            <label style="font-size: 14px; color: #333; margin-bottom: 10px; display: block;">Input Device:</label>
+            <div style="margin-bottom: 15px;">
+                <label style="margin-right: 15px; font-size: 14px; color: #333;">
+                    <input type="radio" name="device" value="mouse" checked style="margin-right: 5px;">
+                    Mouse
+                </label>
+                <label style="font-size: 14px; color: #333;">
+                    <input type="radio" name="device" value="trackpad" style="margin-right: 5px;">
+                    Trackpad
+                </label>
+            </div>
+        </div>
+        <div id="stats">
+            Samples collected: <span id="sampleCount">0</span>
+        </div>
+        <button id="testModelBtn" style="margin-top:10px; background:#6f42c1;">Test Model</button>
+        <button id="downloadBtn" disabled>Download Data</button>
+    </div>
+
+    <button id="targetButton">Click Me!</button>
+
+    <svg id="trail" xmlns="http://www.w3.org/2000/svg">
+        <!-- Trail paths will be added here -->
+    </svg>
+
+    <div id="instructions">
+        Click the blue button as it moves around the screen to collect mouse movement data
+    </div>
+
+    <script>
+        class GhostHandCollector {
+            constructor() {
+                this.sessions = [];
+                this.currentSession = null;
+                this.isTracking = false;
+                this.targetButton = document.getElementById('targetButton');
+                this.downloadBtn = document.getElementById('downloadBtn');
+                this.testModelBtn = document.getElementById('testModelBtn');
+                this.sampleCount = document.getElementById('sampleCount');
+                this.trail = document.getElementById('trail');
+
+                this.buttonWidth = 120; // Approximate button width
+                this.buttonHeight = 50; // Approximate button height
+
+                // track latest mouse position for model start
+                this.currentMouse = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+
+                this.init();
+            }
+
+            getSelectedDevice() {
+                const deviceRadios = document.querySelectorAll('input[name="device"]');
+                for (const radio of deviceRadios) {
+                    if (radio.checked) {
+                        return radio.value;
+                    }
+                }
+                return 'mouse'; // default fallback
+            }
+
+            calculateDistance(trajectory) {
+                if (trajectory.length < 2) return 0;
+
+                let totalDistance = 0;
+                for (let i = 1; i < trajectory.length; i++) {
+                    const dx = trajectory[i].x - trajectory[i - 1].x;
+                    const dy = trajectory[i].y - trajectory[i - 1].y;
+                    totalDistance += Math.sqrt(dx * dx + dy * dy);
+                }
+                return Math.round(totalDistance * 100) / 100; // round to 2 decimal places
+            }
+
+            init() {
+                // Position button initially
+                this.positionButtonRandomly();
+
+                // Add event listeners
+                this.targetButton.addEventListener('click', (e) => this.handleButtonClick(e));
+                this.downloadBtn.addEventListener('click', () => this.downloadData());
+                this.testModelBtn.addEventListener('click', () => this.requestModelPath());
+                document.addEventListener('mousemove', (e) => this.handleMouseMove(e));
+
+                // Start tracking when button appears
+                this.startTracking();
+            }
+
+            positionButtonRandomly() {
+                const maxX = window.innerWidth - this.buttonWidth;
+                const maxY = window.innerHeight - this.buttonHeight;
+
+                const x = Math.random() * maxX;
+                const y = Math.random() * maxY;
+
+                this.targetButton.style.left = x + 'px';
+                this.targetButton.style.top = y + 'px';
+
+                return { x: x + this.buttonWidth / 2, y: y + this.buttonHeight / 2 };
+            }
+
+            startTracking() {
+                if (this.isTracking) return;
+
+                this.isTracking = true;
+                this.currentSession = {
+                    device_type: this.getSelectedDevice(),
+                    screen_dimensions: [window.innerWidth, window.innerHeight],
+                    start_position: null,
+                    target_position: null,
+                    trajectory: [],
+                    startTime: performance.now()
+                };
+            }
+
+            stopTracking() {
+                this.isTracking = false;
+            }
+
+            handleMouseMove(e) {
+                if (!this.isTracking) return;
+
+                const timestamp = performance.now();
+                const relativeTime = timestamp - this.currentSession.startTime;
+                const point = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    t: Math.round(relativeTime * 100) / 100 // round to 2 decimal places
+                };
+
+                // update live mouse pos
+                this.currentMouse = { x: e.clientX, y: e.clientY };
+
+                // Set start position on first movement
+                if (this.currentSession && this.currentSession.start_position === null) {
+                    this.currentSession.start_position = [e.clientX, e.clientY];
+                }
+
+                this.currentSession.trajectory.push(point);
+            }
+
+            requestModelPath() {
+                // determine start as current mouse; target as button center
+                const buttonRect = this.targetButton.getBoundingClientRect();
+                const targetCenter = {
+                    x: buttonRect.left + buttonRect.width / 2,
+                    y: buttonRect.top + buttonRect.height / 2
+                };
+
+                const start = [this.currentMouse.x, this.currentMouse.y];
+                const target = [targetCenter.x, targetCenter.y];
+
+                const payload = {
+                    start,
+                    target,
+                    screen_w: window.innerWidth,
+                    screen_h: window.innerHeight,
+                    n_samples: 1,
+                    timesteps: 200,
+                    endpoint_blend: 0.2
+                };
+
+                // draw a loading indicator by disabling the button temporarily
+                this.testModelBtn.disabled = true;
+                this.testModelBtn.textContent = 'Sampling...';
+
+                fetch('http://127.0.0.1:5001/sample', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                })
+                .then(async (res) => {
+                    if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        throw new Error(err.error || `HTTP ${res.status}`);
+                    }
+                    return res.json();
+                })
+                .then((data) => {
+                    if (!data || !data.positions || !data.positions.length) return;
+                    const pts = data.positions[0]; // first sample (T,2)
+                    this.drawGeneratedPath(pts);
+                })
+                .catch((err) => {
+                    console.error('Model sampling failed:', err);
+                    alert('Model sampling failed. Is the server running on localhost:5001?');
+                })
+                .finally(() => {
+                    this.testModelBtn.disabled = false;
+                    this.testModelBtn.textContent = 'Test Model';
+                });
+            }
+
+            drawGeneratedPath(points) {
+                if (!points || points.length < 2) return;
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                let d = `M ${points[0][0]} ${points[0][1]}`;
+                for (let i = 1; i < points.length; i++) {
+                    d += ` L ${points[i][0]} ${points[i][1]}`;
+                }
+                path.setAttribute('d', d);
+                path.setAttribute('class', 'trail-path');
+                path.style.stroke = 'rgba(111,66,193,0.8)'; // purple for model path
+                this.trail.appendChild(path);
+
+                // Fade after a few seconds
+                setTimeout(() => {
+                    if (path.parentNode) {
+                        path.style.transition = 'opacity 1s ease';
+                        path.style.opacity = '0';
+                        setTimeout(() => path.parentNode && path.parentNode.removeChild(path), 1000);
+                    }
+                }, 4000);
+            }
+
+            handleButtonClick(e) {
+                if (!this.isTracking || !this.currentSession) return;
+
+                // Record target position (button center)
+                const buttonRect = this.targetButton.getBoundingClientRect();
+                const buttonCenterX = buttonRect.left + buttonRect.width / 2;
+                const buttonCenterY = buttonRect.top + buttonRect.height / 2;
+
+                this.currentSession.target_position = [buttonCenterX, buttonCenterY];
+
+                // Calculate session metadata
+                const endTime = performance.now();
+                const duration = endTime - this.currentSession.startTime;
+                const totalDistance = this.calculateDistance(this.currentSession.trajectory);
+
+                // Finalize session with enhanced structure for NN training
+                const sessionData = {
+                    device_type: this.currentSession.device_type,
+                    screen_dimensions: this.currentSession.screen_dimensions,
+                    start_position: this.currentSession.start_position,
+                    target_position: this.currentSession.target_position,
+                    duration_ms: Math.round(duration * 100) / 100,
+                    total_distance_px: totalDistance,
+                    trajectory_length: this.currentSession.trajectory.length,
+                    trajectory: this.currentSession.trajectory
+                };
+
+                this.sessions.push(sessionData);
+
+                // Update UI
+                this.updateStats();
+                this.drawTrail(this.currentSession);
+
+                // Stop tracking
+                this.stopTracking();
+
+                // Position button randomly for next session
+                setTimeout(() => {
+                    this.positionButtonRandomly();
+                    this.startTracking();
+                }, 100);
+            }
+
+            drawTrail(session) {
+                if (!session.trajectory || session.trajectory.length < 2) return;
+
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+
+                let pathData = `M ${session.trajectory[0].x} ${session.trajectory[0].y}`;
+                for (let i = 1; i < session.trajectory.length; i++) {
+                    pathData += ` L ${session.trajectory[i].x} ${session.trajectory[i].y}`;
+                }
+
+                path.setAttribute('d', pathData);
+                path.setAttribute('class', 'trail-path');
+
+                this.trail.appendChild(path);
+
+                // Fade out trail after 3 seconds
+                setTimeout(() => {
+                    if (path.parentNode) {
+                        path.style.transition = 'opacity 1s ease';
+                        path.style.opacity = '0';
+                        setTimeout(() => {
+                            if (path.parentNode) {
+                                path.parentNode.removeChild(path);
+                            }
+                        }, 1000);
+                    }
+                }, 3000);
+            }
+
+            updateStats() {
+                this.sampleCount.textContent = this.sessions.length;
+                this.downloadBtn.disabled = this.sessions.length === 0;
+            }
+
+            downloadData() {
+                if (this.sessions.length === 0) return;
+
+                const dataStr = JSON.stringify(this.sessions, null, 2);
+                const dataBlob = new Blob([dataStr], { type: 'application/json' });
+
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(dataBlob);
+                link.download = `ghost_hand_data_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+
+                URL.revokeObjectURL(link.href);
+            }
+        }
+
+        // Initialize the application when the page loads
+        window.addEventListener('load', () => {
+            new GhostHandCollector();
+        });
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            // Clear trails on resize
+            const trail = document.getElementById('trail');
+            while (trail.firstChild) {
+                trail.removeChild(trail.firstChild);
+            }
+        });
+    </script>
+</body>
+
+</html>
