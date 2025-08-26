@@ -51,13 +51,22 @@ def load_dataframe(path: str):
     ext = os.path.splitext(path)[1].lower()
     if ext in [".csv", ".tsv", ".txt"]:
         df = pd.read_csv(path)
+    elif ext in [".json"]:
+        # Expect an array of session dicts (not NDJSON). If NDJSON, set lines=True.
+        try:
+            df = pd.read_json(path)
+        except ValueError:
+            df = pd.read_json(path, lines=True)
     elif ext in [".pkl", ".pickle"]:
         df = pd.read_pickle(path)
     elif ext in [".parquet", ".pq"]:
         df = pd.read_parquet(path)
     else:
-        # Try CSV as a fallback
-        df = pd.read_csv(path)
+        # Try JSON first, then CSV as fallbacks
+        try:
+            df = pd.read_json(path)
+        except Exception:
+            df = pd.read_csv(path)
     return df
 
 
@@ -183,9 +192,18 @@ def velocities_from_positions(pos: np.ndarray) -> np.ndarray:
 
 
 def center_residual_velocities(R_vel: np.ndarray) -> np.ndarray:
-    # R_vel: (T,2). Center so sum over time is ~0
-    mean = R_vel.mean(axis=0, keepdims=True)
-    return R_vel - mean
+    """Center residual velocities to form a Brownian bridge.
+
+    - Keep the first residual velocity exactly zero so that cumsum starts at 0.
+    - Subtract the mean over t>=1 from the remaining steps so the total sum is ~0.
+    """
+    R = R_vel.copy()
+    # Ensure first step is zero (so start position stays exact)
+    R[0] = 0.0
+    if R.shape[0] > 1:
+        mean_rest = R[1:].mean(axis=0, keepdims=True)
+        R[1:] -= mean_rest
+    return R
 
 
 def reconstruct_positions(L: np.ndarray, R_vel_centered: np.ndarray) -> np.ndarray:
@@ -337,6 +355,11 @@ def main():
     meta = {"T": int(T), "note": "line+residual v1"}
 
     # Save NPZ
+    # Ensure output directory exists if a path is provided
+    outdir = os.path.dirname(args.output_npz)
+    if outdir:
+        os.makedirs(outdir, exist_ok=True)
+
     np.savez(
         args.output_npz,
         residual_velocities=residual.astype(np.float32),
@@ -402,4 +425,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -10,6 +10,19 @@ import torch
 from train_unet1d_ddpm import UNet1D, DDPM
 
 
+def _get_device():
+    """Prefer Apple MPS, then CUDA, else CPU."""
+    try:
+        mps_ok = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    except Exception:
+        mps_ok = False
+    if mps_ok:
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
 def make_app():
     app = Flask(__name__)
 
@@ -19,7 +32,7 @@ def make_app():
     )
     base_channels = int(os.environ.get("GHOSTHAND_BASE", "64"))
     default_timesteps = int(os.environ.get("GHOSTHAND_TIMESTEPS", "200"))
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = _get_device()
 
     # Load model
     model = UNet1D(in_ch=3, base=base_channels, t_dim=128, c_dim=128).to(device)
@@ -116,10 +129,16 @@ def make_app():
                 x = ddpm.p_sample_vel(model, x, u, t, cond)
 
             vel = x.permute(0, 2, 1)  # (B,T,2)
+            # Endpoint projection: ensure final position hits target exactly
+            desired_delta = target - start  # (B,2)
+            achieved_delta = vel.sum(dim=1)  # (B,2)
+            corr = (desired_delta - achieved_delta) / T  # (B,2)
+            vel = vel + corr.unsqueeze(1)  # broadcast over time
             pos = torch.cumsum(vel, dim=1) + start.unsqueeze(1)  # anchor at start
-            # optional: blend last position a bit toward target
+            # optional: blend (should be redundant now)
             alpha = endpoint_blend
-            pos[:, -1, :] = (1 - alpha) * pos[:, -1, :] + alpha * target
+            if alpha > 0:
+                pos[:, -1, :] = (1 - alpha) * pos[:, -1, :] + alpha * target
 
         # Denormalize back to pixels
         pos_np = pos.detach().cpu().numpy()  # (B,T,2) in [0,1]
@@ -137,4 +156,3 @@ if __name__ == "__main__":
     app = make_app()
     port = int(os.environ.get("PORT", "5001"))
     app.run(host="127.0.0.1", port=port, debug=False)
-

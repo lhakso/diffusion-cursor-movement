@@ -1,4 +1,4 @@
-import argparse, os, math, numpy as np, torch
+import argparse, os, math, numpy as np, torch, subprocess, sys
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader, random_split
@@ -368,11 +368,17 @@ def sample(args):
             x = ddpm.p_sample_vel(model, x, u, t, cond)
 
         vel = x.permute(0, 2, 1)  # (B,T,2)
+        # Endpoint projection: adjust velocities so cumsum ends exactly at target
+        desired_delta = target - start  # (B,2)
+        achieved_delta = vel.sum(dim=1)  # (B,2)
+        corr = (desired_delta - achieved_delta) / T  # (B,2)
+        vel = vel + corr.unsqueeze(1)  # broadcast over time
         pos = torch.cumsum(vel, dim=1) + start.unsqueeze(1)  # anchor at start
 
-        # optional: lightly blend last position toward target
+        # optional: small blend (kept, but should be redundant now)
         alpha = args.endpoint_blend
-        pos[:, -1, :] = (1 - alpha) * pos[:, -1, :] + alpha * target
+        if alpha > 0:
+            pos[:, -1, :] = (1 - alpha) * pos[:, -1, :] + alpha * target
 
     np.savez(os.path.join(args.outdir, "samples.npz"), positions=pos.cpu().numpy())
     print("Saved samples.npz with positions (B,T,2)")
@@ -380,8 +386,8 @@ def sample(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["train", "sample"], required=True)
-    ap.add_argument("--data", type=str, help="path to npz with key 'trajectories'")
+    ap.add_argument("--mode", choices=["train", "sample", "pipeline"], required=True)
+    ap.add_argument("--data", type=str, help="path to residual npz ('residual_velocities' + 'line_path')")
     ap.add_argument("--outdir", type=str, default="runs/ghosthand_unet1d")
     ap.add_argument("--steps", type=int, default=5000)
     ap.add_argument("--batch_size", type=int, default=32)
@@ -393,6 +399,10 @@ def main():
     ap.add_argument("--start", type=float, nargs=2, default=[0.5, 0.5])
     ap.add_argument("--target", type=float, nargs=2, default=[0.6, 0.6])
     ap.add_argument("--endpoint_blend", type=float, default=0.2)
+
+    # Pipeline extras
+    ap.add_argument("--input_raw", type=str, help="raw CSV/JSON/pickle/parquet to preprocess (pipeline mode)")
+    ap.add_argument("--target_len", type=int, default=200, help="resample length for preprocessing (pipeline mode)")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -400,7 +410,34 @@ def main():
     if args.mode == "train":
         assert args.data, "--data npz is required for training"
         train(args)
-    else:
+    elif args.mode == "sample":
+        sample(args)
+    else:  # pipeline
+        # 1) Preprocess raw sessions into residual NPZ under outdir
+        assert args.input_raw, "--input_raw is required in pipeline mode"
+        npz_path = os.path.join(args.outdir, "ghosthand_residuals.npz")
+        print(f"[pipeline] Preprocessing {args.input_raw} -> {npz_path}")
+        cmd = [
+            sys.executable,
+            os.path.join(os.getcwd(), "prep_reparam.py"),
+            "--input_csv",
+            args.input_raw,
+            "--output_npz",
+            npz_path,
+            "--target_len",
+            str(args.target_len),
+        ]
+        res = subprocess.run(cmd)
+        if res.returncode != 0:
+            raise SystemExit(f"Preprocessing failed with code {res.returncode}")
+
+        # 2) Train
+        print("[pipeline] Training on preprocessed data...")
+        args.data = npz_path
+        train(args)
+
+        # 3) Sample
+        print("[pipeline] Sampling...")
         sample(args)
 
 
