@@ -1,4 +1,4 @@
-import argparse, os, math, numpy as np, torch, subprocess, sys
+import argparse, os, math, numpy as np, torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader, random_split
@@ -386,7 +386,7 @@ def sample(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["train", "sample", "pipeline"], required=True)
+    ap.add_argument("--mode", choices=["train", "sample"], required=True)
     ap.add_argument("--data", type=str, help="path to residual npz ('residual_velocities' + 'line_path')")
     ap.add_argument("--outdir", type=str, default="runs/ghosthand_unet1d")
     ap.add_argument("--steps", type=int, default=5000)
@@ -400,9 +400,6 @@ def main():
     ap.add_argument("--target", type=float, nargs=2, default=[0.6, 0.6])
     ap.add_argument("--endpoint_blend", type=float, default=0.2)
 
-    # Pipeline extras
-    ap.add_argument("--input_raw", type=str, help="raw CSV/JSON/pickle/parquet to preprocess (pipeline mode)")
-    ap.add_argument("--target_len", type=int, default=200, help="resample length for preprocessing (pipeline mode)")
     args = ap.parse_args()
 
     os.makedirs(args.outdir, exist_ok=True)
@@ -410,34 +407,7 @@ def main():
     if args.mode == "train":
         assert args.data, "--data npz is required for training"
         train(args)
-    elif args.mode == "sample":
-        sample(args)
-    else:  # pipeline
-        # 1) Preprocess raw sessions into residual NPZ under outdir
-        assert args.input_raw, "--input_raw is required in pipeline mode"
-        npz_path = os.path.join(args.outdir, "ghosthand_residuals.npz")
-        print(f"[pipeline] Preprocessing {args.input_raw} -> {npz_path}")
-        cmd = [
-            sys.executable,
-            os.path.join(os.getcwd(), "prep_reparam.py"),
-            "--input_csv",
-            args.input_raw,
-            "--output_npz",
-            npz_path,
-            "--target_len",
-            str(args.target_len),
-        ]
-        res = subprocess.run(cmd)
-        if res.returncode != 0:
-            raise SystemExit(f"Preprocessing failed with code {res.returncode}")
-
-        # 2) Train
-        print("[pipeline] Training on preprocessed data...")
-        args.data = npz_path
-        train(args)
-
-        # 3) Sample
-        print("[pipeline] Sampling...")
+    else:
         sample(args)
 
 
