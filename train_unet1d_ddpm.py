@@ -341,7 +341,17 @@ def sample(args):
     ddpm = DDPM(timesteps=args.timesteps, device=device)
 
     model = UNet1D(in_ch=3, base=args.base, t_dim=128, c_dim=128).to(device)
-    ckpt = torch.load(os.path.join(args.outdir, "unet1d_ddpm.pt"), map_location=device)
+    ckpt_path = os.path.join(args.outdir, "unet1d_ddpm.pt")
+    if not os.path.exists(ckpt_path):
+        fallback = os.path.join("runs", "ghosthand_unet1d", "unet1d_ddpm.pt")
+        if os.path.exists(fallback):
+            print(f"Checkpoint not found at {ckpt_path}. Using fallback {fallback}.")
+            ckpt_path = fallback
+        else:
+            raise FileNotFoundError(
+                f"Checkpoint not found at {ckpt_path} and no fallback at {fallback}. Run training first."
+            )
+    ckpt = torch.load(ckpt_path, map_location=device)
     model.load_state_dict(ckpt["model"])
     model.eval()
 

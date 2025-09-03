@@ -7,9 +7,8 @@ PY ?= python
 
 # Inputs/outputs (defaults hardcoded for early testing)
 # Change these two lines to point at your local data/experiment path.
-INPUT ?= ghost_hand_data_2025-07-19T23-11-12-568Z.json
-TIMESTAMP ?= $(shell date +%Y%m%d_%H%M%S)
-OUTDIR ?= runs/ghosthand_unet1d/exp_$(TIMESTAMP)
+INPUT ?= data.json
+OUTDIR ?= runs/ghosthand_unet1d/exp_latest
 
 # Preprocess
 TARGET_LEN ?= 200
@@ -32,6 +31,9 @@ preprocess:
 
 train:
 	$(PY) train_unet1d_ddpm.py --mode train --data $(OUTDIR)/ghosthand_residuals.npz --outdir $(OUTDIR) --steps $(STEPS) --batch_size $(BATCH) --lr $(LR) --timesteps $(TIMESTEPS) --base $(BASE)
+	# Update stable checkpoint symlink for convenience (server and sampling fallback)
+	mkdir -p runs/ghosthand_unet1d
+	ln -sf $(OUTDIR)/unet1d_ddpm.pt runs/ghosthand_unet1d/unet1d_ddpm.pt
 
 sample:
 	$(PY) train_unet1d_ddpm.py --mode sample --n_samples $(N_SAMPLES) --outdir $(OUTDIR) --timesteps $(TIMESTEPS) --base $(BASE)
